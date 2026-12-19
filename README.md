@@ -1,4 +1,4 @@
-# Framed Clone
+# Enquadra
 
 Protótipo Android estilo Framed: coach de enquadramento com Gemini.
 
@@ -10,3 +10,5 @@ Protótipo Android estilo Framed: coach de enquadramento com Gemini.
 Chave da API: cole a sua do Google AI Studio no botão ⚙ do app. Nenhuma chave no código.
 
 Build manual sem Gradle: ./build.sh (JDK17 + SDK34 em ~/workspace/tools/android).
+
+- Rastreamento da moldura: template matching piramidal ZNCC (SceneFrameTracker), moldura acompanha a cena ao mover a câmera

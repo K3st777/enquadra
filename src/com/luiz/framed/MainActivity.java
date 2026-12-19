@@ -11,6 +11,7 @@ public class MainActivity extends Activity {
  Size previewSize, jpegSize; int sensorOrientation=90, filter=0;
  String[] filterNames={"Original","CINE","DUSK"};
  SharedPreferences prefs; ImageReader imageReader; CaptureRequest.Builder previewReq;
+ SceneFrameTracker tracker;
 
  static class Overlay extends View{
   float x=-1,y,w,h; RectF img=new RectF(); Paint grid=new Paint(),box=new Paint();
@@ -21,8 +22,9 @@ public class MainActivity extends Activity {
    for(int i=1;i<3;i++){
     cv.drawLine(img.left+img.width()*i/3f,img.top,img.left+img.width()*i/3f,img.bottom,grid);
     cv.drawLine(img.left,img.top+img.height()*i/3f,img.right,img.top+img.height()*i/3f,grid);}
-   if(x>=0)cv.drawRect(img.left+x*img.width(),img.top+y*img.height(),
-     img.left+(x+w)*img.width(),img.top+(y+h)*img.height(),box);}
+   if(x>=0){cv.save();cv.clipRect(img);
+     cv.drawRect(img.left+x*img.width(),img.top+y*img.height(),
+     img.left+(x+w)*img.width(),img.top+(y+h)*img.height(),box);cv.restore();}}
  }
 
  public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("framed",MODE_PRIVATE);
@@ -38,11 +40,18 @@ public class MainActivity extends Activity {
   Button clear=btn(bar,"Limpar");Button gear=btn(bar,"⚙");
   FrameLayout.LayoutParams bl=new FrameLayout.LayoutParams(-1,-2);bl.gravity=Gravity.BOTTOM;root.addView(bar,bl);
   setContentView(root);
+  tracker=new SceneFrameTracker(preview,overlay,
+   ()->displayRect(preview.getWidth(),preview.getHeight()),
+   new SceneFrameTracker.Callback(){
+    public void onUpdate(RectF r){overlay.x=r.left;overlay.y=r.top;
+     overlay.w=r.width();overlay.h=r.height();overlay.invalidate();}
+    public void onTrackingLost(String motivo){overlay.x=-1;overlay.invalidate();
+     dica.setText(motivo);}});
   scanBtn.setOnClickListener(v->scan());
   photo.setOnClickListener(v->takePhoto());
   filt.setOnClickListener(v->{filter=(filter+1)%3;filt.setText(filterNames[filter]);applyLiveFilter();
    toast("Filtro ao vivo: "+filterNames[filter]);});
-  clear.setOnClickListener(v->{overlay.x=-1;overlay.invalidate();dica.setText("Moldura limpa. Toque em Scan de novo.");});
+  clear.setOnClickListener(v->{tracker.stop();overlay.x=-1;overlay.invalidate();dica.setText("Moldura limpa. Toque em Scan de novo.");});
   gear.setOnClickListener(v->keyDialog());
   preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
    public void onSurfaceTextureAvailable(SurfaceTexture s,int w,int h){configureTransform(w,h);startCamera();}
@@ -53,6 +62,7 @@ public class MainActivity extends Activity {
    requestPermissions(new String[]{Manifest.permission.CAMERA},1);
  }
  Button btn(LinearLayout bar,String t){Button b=new Button(this);b.setText(t);
+  b.setSingleLine(true);b.setTextSize(12);b.setPadding(4,8,4,8);
   bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
  void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
 
@@ -154,7 +164,7 @@ public class MainActivity extends Activity {
  void closeCamera(){try{if(session!=null)session.close();if(camera!=null)camera.close();
    if(imageReader!=null)imageReader.close();}catch(Exception e){}
   session=null;camera=null;imageReader=null;if(thread!=null)thread.quitSafely();}
- protected void onPause(){super.onPause();closeCamera();}
+ protected void onPause(){super.onPause();if(tracker!=null)tracker.stop();closeCamera();}
  protected void onResume(){super.onResume();if(preview!=null&&preview.isAvailable())startCamera();}
 
  int jpegOrientation(){
@@ -235,7 +245,9 @@ public class MainActivity extends Activity {
  void scan(){String key=prefs.getString("key","");
   if(key.isEmpty()){dica.setText("Sem chave do Gemini. Toque na engrenagem ⚙ e cole sua chave.");
    keyDialog();return;}
+  tracker.stop();
   Bitmap bmp=frameBitmap(768);if(bmp==null){dica.setText("Preview ainda não pronto.");return;}
+  Bitmap snapshot=bmp; // referência do rastreamento: frame do clique, antes da rede
   scanBtn.setEnabled(false);dica.setText("Analisando a cena com o Gemini...");
   new Thread(()->{try{
     ByteArrayOutputStream baos=new ByteArrayOutputStream();
@@ -267,9 +279,11 @@ public class MainActivity extends Activity {
     float x=(float)j.getDouble("x"),y=(float)j.getDouble("y"),
           w=(float)j.getDouble("w"),h=(float)j.getDouble("h");
     String tip=j.optString("dica","Enquadre dentro do retângulo amarelo.");
-    runOnUiThread(()->{overlay.x=clamp(x);overlay.y=clamp(y);
-     overlay.w=clamp(w);overlay.h=clamp(h);overlay.invalidate();
-     dica.setText(tip);scanBtn.setEnabled(true);});
+    float cx=clamp(x),cy=clamp(y);
+    float cw=Math.min(clamp(w),1f-cx),ch=Math.min(clamp(h),1f-cy);
+    runOnUiThread(()->{overlay.x=cx;overlay.y=cy;overlay.w=cw;overlay.h=ch;
+     overlay.invalidate();dica.setText(tip);scanBtn.setEnabled(true);
+     tracker.start(snapshot,new RectF(cx,cy,cx+cw,cy+ch));});
    }catch(Exception e){runOnUiThread(()->{
     dica.setText("Erro no scan: "+e.getMessage());scanBtn.setEnabled(true);});}
   }).start();}
